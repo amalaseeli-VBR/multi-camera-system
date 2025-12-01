@@ -1,0 +1,139 @@
+import cv2
+import numpy as np
+import os
+
+# Define the dimensions of checkerboard (inner corners)
+CHECKERBOARD = (7,7)  # 6 rows, 9 columns of inner corners (7x10 squares)
+
+# Stop criteria for corner refinement
+criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
+
+# 3D points real world coordinates (with physical scale)
+SQUARE_SIZE_MM = 20.0  # 20mm squares
+objectp3d = np.zeros((CHECKERBOARD[0] * CHECKERBOARD[1], 3), np.float32)
+objectp3d[:, :2] = np.mgrid[0:CHECKERBOARD[0], 0:CHECKERBOARD[1]].T.reshape(-1, 2) * SQUARE_SIZE_MM
+
+extrinsics = {}
+# Load intrinsic parameters for the three cameras
+try:
+    data = np.load(r"C:\Amala_working_dir\Customer_version\calibiration\Intrinsic_parameters\calibration_results.npz", allow_pickle=True)
+    intrinsics = []
+    for i in range(3):
+        mtx_key = f'mtx{i+1}'
+        dist_key = f'dist{i+1}'
+        mtx = np.array(data[mtx_key], dtype=np.float32)
+        dist = np.array(data[dist_key], dtype=np.float32)
+        
+        # Validate shapes
+        if mtx.size != 9 or dist.size != 5:
+            print(f"Invalid intrinsic data for Camera {i+1}. Using synthetic parameters.")
+            mtx = np.array([[50, 0, 400], [0, 50, 250], [0, 0, 1]], dtype=np.float32)  # Reduced focal length
+            dist = np.zeros((5, 1), dtype=np.float32)
+        else:
+            mtx = mtx.reshape(3, 3)
+            dist = dist.reshape(5, 1)
+        
+        intrinsics.append({'mtx': mtx, 'dist': dist})
+except FileNotFoundError:
+    print("Calibration data file 'calibration_data_three_cameras.npz' not found. Please run the intrinsic calibration script first.")
+    exit()
+
+# Specify image paths for three cameras
+download_dir = os.path.join(os.path.expanduser('~'), 'Downloads')
+image_paths = [
+    r'C:\Amala_working_dir\Customer_version\calibiration\extrinsic_parameters\captured_images\camera_0_20251002_090639.jpg', r'C:\Amala_working_dir\Customer_version\calibiration\extrinsic_parameters\captured_images\camera_1_20251002_090639.jpg', r'C:\Amala_working_dir\Customer_version\calibiration\extrinsic_parameters\captured_images\camera_2_20251002_090639.jpg'
+]
+# Process each camera
+for cam_idx in range(3):
+    filename = image_paths[cam_idx]
+    if not os.path.exists(filename):
+        print(f"No image found at {filename} for Camera {cam_idx + 1}. Skipping.")
+        continue
+    
+    image = cv2.imread(filename)
+    if image is None:
+        print(f"Failed to load {filename} for Camera {cam_idx + 1}. Skipping.")
+        continue
+    
+    grayColor = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+
+    # Find chessboard corners
+    ret, corners = cv2.findChessboardCorners(grayColor, CHECKERBOARD,
+                                           cv2.CALIB_CB_ADAPTIVE_THRESH +
+                                           cv2.CALIB_CB_NORMALIZE_IMAGE +
+                                           cv2.CALIB_CB_FILTER_QUADS)
+
+    if ret:
+        # Refine corners
+        corners2 = cv2.cornerSubPix(grayColor, corners, (11, 11), (-1, -1), criteria)
+
+        # Use solvePnP to find extrinsic parameters
+        success, rvec, tvec = cv2.solvePnP(objectp3d, corners2, intrinsics[cam_idx]['mtx'], intrinsics[cam_idx]['dist'])
+
+        if success:
+            # Convert rotation vector to rotation matrix
+            R, _ = cv2.Rodrigues(rvec)
+
+            # Display extrinsic parameters
+            print(f"\nExtrinsic Parameters for Camera {cam_idx + 1}:")
+            print("---------------------")
+            print("Rotation Matrix (R):")
+            print(R)
+            print("\nTranslation Vector (T):")
+            print(tvec)
+            extrinsics[f'R{cam_idx + 1}'] = R
+            extrinsics[f'T{cam_idx + 1}'] = tvec
+            
+
+            # Draw the coordinate axes on the image for visualization
+            axis_length = 2 * SQUARE_SIZE_MM  # Length of axes in physical units (mm)
+            axis_points = np.float32([[0, 0, 0], [axis_length, 0, 0], [0, axis_length, 0], [0, 0, axis_length]])
+            img_points, _ = cv2.projectPoints(axis_points, rvec, tvec, intrinsics[cam_idx]['mtx'], intrinsics[cam_idx]['dist'])
+            
+            # Handle potential invalid values
+            if np.any(np.isnan(img_points)) or np.any(np.isinf(img_points)):
+                print("Warning: Invalid coordinates in img_points. Skipping visualization.")
+                continue
+            
+            img_points = img_points.astype(int)
+            # Ensure coordinates are within image bounds
+            img_points = np.clip(img_points, 0, max(image.shape[1], image.shape[0]) - 1)
+            origin = tuple(img_points[0].ravel())
+            x_axis = tuple(img_points[1].ravel())
+            y_axis = tuple(img_points[2].ravel())
+            z_axis = tuple(img_points[3].ravel())
+
+            # Draw axes (X: red, Y: green, Z: blue)
+            image = cv2.line(image, origin, x_axis, (0, 0, 255), 3)  # X-axis in red
+            image = cv2.line(image, origin, y_axis, (0, 255, 0), 3)  # Y-axis in green
+            image = cv2.line(image, origin, z_axis, (255, 0, 0), 3)  # Z-axis in blue
+
+            # Resize image for display (50% of original size)
+            scale_factor = 0.5
+            image_resized = cv2.resize(image, None, fx=scale_factor, fy=scale_factor)
+
+            # Display the image with axes
+            print(f"\nDisplaying Image for Camera {cam_idx + 1}:")
+            print("---------------------")
+            print(f"1. Image with Axes ('extrinsic_axes_camera{cam_idx + 1}.png'):")
+            print(f"   - This image shows the checkerboard with the 3D coordinate axes projected onto it for Camera {cam_idx + 1}.")
+            print(f"   - X-axis (red): Points along the checkerboard's width.")
+            print(f"   - Y-axis (green): Points along the checkerboard's height.")
+            print(f"   - Z-axis (blue): Points perpendicular to the checkerboard plane.")
+            print(f"   - The origin is at the top-left corner of the checkerboard (corner (0,0)).")
+            print(f"   - This visualizes the camera's pose relative to the checkerboard.")
+            cv2.imwrite(f'extrinsic_axes_camera{cam_idx + 1}.png', image)
+            cv2.imshow(f'Extrinsic Axes - Camera {cam_idx + 1}', image_resized)
+            cv2.waitKey(0)
+        else:
+            print(f"Failed to compute extrinsics for Camera {cam_idx + 1}.")
+    else:
+        print(f"No valid checkerboard corners detected for Camera {cam_idx + 1}.")
+        cv2.imwrite(f'debug_failed_camera{cam_idx + 1}.png', image)
+if extrinsics:
+    np.savez('extrinsic_parameters_cameras_1_2_3.npz', **extrinsics)
+    print("\n✅ Extrinsic parameters saved to 'extrinsic_parameters_cameras_1_2_3.npz'")
+else:
+    print("\n⚠️ No extrinsic parameters were saved. Possibly no checkerboard detected.")
+    
+cv2.destroyAllWindows()

@@ -1,0 +1,80 @@
+
+
+retrieval:
+
+  accept_threshold: 0.80
+  # Required score gap between the best and second-best class.
+  margin_threshold: 0.06 
+  faiss_top_k: 5   
+
+  clip_threshold: 0.80
+  combo_threshold: 0.80
+  color_fusion:
+    enabled: True
+    weight: 0.10
+  color_gate:
+    enabled: true
+    threshold: 0.50
+  allow_fallback_top1: false
+  allow_margin_fallback: true
+  min_votes_for_accept: 1
+
+ensemble:
+  mode: always   # options: always | confirm | never
+  weights: { dinov2: 0.5, clip: 2.0 }
+
+color:
+  hbins: 32
+  sbins: 32
+  version: 1
+
+performance:
+  debug_save_every_n: 0   # 0 disables disk writes during scan
+  max_embeds_per_pass: 16  # limit expensive embed calls when scene is stable
+  max_boxes_per_cam: 8    # 0 = process all boxes within ROI per camera
+  fast_mode: combo        # combo | clip (use combo i.e., DINO+CLIP)
+
+detector:
+  backend: ultralytics
+  model: best.pt
+  imgsz: 960
+  conf: 0.10
+  iou: 0.70
+  detect_in_roi: true
+  roi_pad: 0.08
+
+motion:
+  downscale_factor: 4      # image downscale for motion mask
+  min_pixels: 40           # pixels changed to flag motion (lower = more sensitive)
+  thresh_val: 35           # pixel-change threshold (0-255)
+  stable_wait_frames: 12   # required calm frames before scanning
+  cooldown_sec: 1.0        # wait this many seconds after motion stops
+  reset_threshold: 3       # hot frames needed to reset from LOCKED/WAITING
+
+fusion:
+  min_cams_for_accept: 2
+  allow_hint_agreement: false
+  hint_min_similarity: 0.65
+  require_label_agreement_for_triang: false
+
+ui:
+  show_single_view_labels: True
+  single_view_min_similarity: 0.65
+  # Max pixel distance for mapping projected 3D point to a 2D detection in best view
+  propagation_max_dist_px: 70
+
+overlap:
+  # Which cameras to use for the fast overlap pre-check
+  # Valid keys: cam1, cam2, cam3
+  camera_keys: [cam2]
+  # Or specify a single camera by index (0=cam1, 1=cam2, 2=cam3).
+  # When set, this also becomes DEFAULT_VIEW_CAM_KEY unless camera_keys is provided.
+  camera_index: 1
+
+save:
+  mode: confirmed_only   # confirmed_only | visible
+  include_unknown: false # include Unknown in DB payload when mode=visible
+
+models:
+  clip_local_dir: models/clip-vit-large-patch14
+  dinov2_local_dir: models/dinov2-base
